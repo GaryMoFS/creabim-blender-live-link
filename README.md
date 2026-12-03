@@ -32,3 +32,9 @@ A Blender add-on (tested on **Blender 5.3.0**) that imports and live-links `.cre
 - Open the **3D Viewport** sidebar (`N`) → **CreaBIM** tab (or use **File → Import → CreaBIM (.creabim)**).
 - Select your `.creabim` file and `creabim-cli.exe` path, then click **Sync CreaBIM Now**.
 - If using **D5 Link**, stop D5 Link before syncing CreaBIM, then start D5 Link once the sync completes.
+
+## Companion: D5 UV helper (`bonsai_d5_uv_helper.py`)
+
+Imported CreaBIM meshes have no UV maps, which D5 needs for displacement and textured materials. This small separate add-on
+(install the same way) adds **D5 → IFC UV Helper → Fix UVs & Sync to D5** to the 3D Viewport sidebar. It cube-projects
+every visible mesh, then triggers D5 sync if the D5 add-on is present. Run it after a CreaBIM sync, before D5 LiveSync.
