@@ -692,6 +692,11 @@ def _cli_version(cli_path):
     workspace Cargo.toml above target/release (source build). None if unknown."""
     folder = os.path.dirname(os.path.abspath(cli_path))
     try:
+        with open(os.path.abspath(cli_path) + ".version", encoding="utf-8") as fh:  # sidecar written when a CLI is installed
+            return _ver_tuple(fh.read())
+    except OSError:
+        pass
+    try:
         with open(os.path.join(folder, "VERSION.txt"), encoding="utf-8") as fh:
             return _ver_tuple(fh.read())
     except OSError:
