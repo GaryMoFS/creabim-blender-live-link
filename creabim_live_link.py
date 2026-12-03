@@ -12,6 +12,7 @@ import glob
 import json
 import multiprocessing
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -680,6 +681,54 @@ def _split_mesh_by_slot_labels(src_mesh, slot_labels):
     return groups
 
 
+def _ver_tuple(text):
+    """'1.2.1' -> (1, 2, 1); None when it can't be read."""
+    m = re.match(r"\s*(\d+)\.(\d+)(?:\.(\d+))?", str(text or ""))
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def _cli_version(cli_path):
+    """Version of a CreaBIM CLI from VERSION.txt beside it (installed build) or the
+    workspace Cargo.toml above target/release (source build). None if unknown."""
+    folder = os.path.dirname(os.path.abspath(cli_path))
+    try:
+        with open(os.path.join(folder, "VERSION.txt"), encoding="utf-8") as fh:
+            return _ver_tuple(fh.read())
+    except OSError:
+        pass
+    try:
+        root = os.path.dirname(os.path.dirname(folder))
+        with open(os.path.join(root, "Cargo.toml"), encoding="utf-8") as fh:
+            m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', fh.read())
+        return _ver_tuple(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
+def _newest_cli(min_version=None):
+    """Newest CLI found in the usual places that is at least min_version, or None."""
+    found = []
+    local = os.path.expandvars(r"%LOCALAPPDATA%\Programs\CreaBIM\creabim-cli.exe")
+    paths = [local] + glob.glob(os.path.expanduser(r"~\Projects\CreaBIM*\target\release\creabim*.exe"))
+    for path in paths:
+        if os.path.basename(path).lower() == "creabim-app.exe" or not os.path.isfile(path):
+            continue
+        ver = _cli_version(path)
+        if ver and (min_version is None or ver >= min_version):
+            found.append((ver, path))
+    return max(found)[1] if found else None
+
+
+def _cli_skew_message(project_version, cli_path):
+    """Explain a project saved by a newer CreaBIM than the CLI, or '' when there is no known skew."""
+    proj, cli = _ver_tuple(project_version), _cli_version(cli_path)
+    if not proj or not cli or cli >= proj:
+        return ""
+    better = _newest_cli(proj)
+    hint = f"set creabim-cli to {better}" if better else "install a newer CreaBIM CLI"
+    return (f"Project saved by CreaBIM {project_version}, but the CLI is {'.'.join(map(str, cli))}: {hint}")
+
+
 def sync_creabim_to_scene(context):
     """Sync geometry (via creabim-cli glb) and full SQLite metadata into Blender."""
     scene = context.scene
@@ -709,6 +758,12 @@ def sync_creabim_to_scene(context):
         settings.last_sync_info = f"SQLite read error: {exc}"
         return False
 
+    skew = _cli_skew_message(meta.get("app_version"), cli_path)
+    if skew:
+        print(f"[CreaBIM] {skew}")
+        settings.last_sync_info = skew
+        return False
+
     # Store project-wide metadata and non-3D BIM elements on the Scene
     scene["creabim_source_file"] = creabim_path
     scene["creabim_meta"] = json.dumps(meta)
@@ -729,7 +784,11 @@ def sync_creabim_to_scene(context):
         )
         if proc.returncode != 0 or not os.path.isfile(tmp_glb):
             err = (proc.stderr or proc.stdout or "unknown error").strip()
-            settings.last_sync_info = f"CLI glb error: {err[:120]}"
+            if "unknown variant" in err or "project file is damaged" in err:
+                hint = _newest_cli(_ver_tuple(meta.get("app_version")))
+                if hint and os.path.normcase(hint) != os.path.normcase(cli_path):
+                    err = f"CLI too old for this project? Try creabim-cli = {hint} ({err[:60]})"
+            settings.last_sync_info = f"CLI glb error: {err[:200]}"
             return False
 
         # Optional: load IFC shapes (multi-material objects + watertight walls/slabs/roofs)
