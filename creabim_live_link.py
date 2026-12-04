@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
@@ -1014,6 +1015,28 @@ def _is_d5_sync_busy():
     return bool(getattr(sync, "in_process", False)) if sync else False
 
 
+_D5_BUSY_SINCE = None
+_D5_STUCK_AFTER = 20.0  # seconds. One D5 sync pass normally takes far less; longer means the flag is stuck.
+
+
+def _d5_busy_state():
+    """(busy, seconds). D5 sets its sync flag for one export pass only; track how long it has been set."""
+    global _D5_BUSY_SINCE
+    if _is_d5_sync_busy():
+        if _D5_BUSY_SINCE is None:
+            _D5_BUSY_SINCE = time.monotonic()
+        return True, time.monotonic() - _D5_BUSY_SINCE
+    _D5_BUSY_SINCE = None
+    return False, 0.0
+
+
+def _d5_busy_message(seconds):
+    if seconds < _D5_STUCK_AFTER:
+        return "D5 is mid-sync; CreaBIM will sync when it finishes"
+    return (f"D5 sync flag set for {int(seconds)}s (stuck?). Click Stop Sync in D5 Link, "
+            "or save and reload Blender, then sync CreaBIM")
+
+
 def _live_link_timer():
     global _TIMER_RUNNING, _LAST_MTIME
     scene = getattr(bpy.context, "scene", None)
@@ -1026,7 +1049,9 @@ def _live_link_timer():
         _TIMER_RUNNING = False
         return None
 
-    if _is_d5_sync_busy():
+    busy, seconds = _d5_busy_state()
+    if busy:
+        settings.last_sync_info = _d5_busy_message(seconds)
         return max(1.0, float(settings.poll_interval))
 
     creabim_path = bpy.path.abspath(settings.creabim_file)
@@ -1124,8 +1149,9 @@ class CREABIM_OT_sync_now(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        if _is_d5_sync_busy():
-            msg = "D5 Link is currently syncing — click Stop Sync in D5 Link first, then Sync CreaBIM"
+        busy, seconds = _d5_busy_state()
+        if busy:
+            msg = _d5_busy_message(seconds)
             context.scene.creabim_settings.last_sync_info = msg
             self.report({"WARNING"}, msg)
             return {"CANCELLED"}
